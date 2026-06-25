@@ -56,6 +56,9 @@ import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.animation.core.tween
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.ui.input.pointer.PointerEventPass
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.withStyle
@@ -259,14 +262,15 @@ private fun WordCard(
     modifier: Modifier = Modifier
 ) {
     val animationDurationMillis = 280
+    var isTouching by remember { mutableStateOf(false) }
     var isRemoved by remember { mutableStateOf(false) }
 
     val dismissState = rememberSwipeToDismissBoxState(
         positionalThreshold = { totalDistance -> totalDistance * 0.75f }
     )
 
-    LaunchedEffect(dismissState.currentValue) {
-        if (dismissState.currentValue != SwipeToDismissBoxValue.Settled) {
+    LaunchedEffect(dismissState.currentValue, isTouching) {
+        if (!isTouching && !isRemoved && dismissState.currentValue != SwipeToDismissBoxValue.Settled) {
             isRemoved = true
             delay(animationDurationMillis.toLong())
             onDelete()
@@ -306,6 +310,16 @@ private fun WordCard(
             shrinkTowards = Alignment.Top
         ) + fadeOut(animationSpec = tween(durationMillis = animationDurationMillis)),
         modifier = modifier
+            .pointerInput(Unit) {
+                awaitEachGesture {
+                    awaitPointerEvent(pass = PointerEventPass.Initial)
+                    isTouching = true
+                    do {
+                        val event = awaitPointerEvent(pass = PointerEventPass.Initial)
+                    } while (event.changes.any { it.pressed })
+                    isTouching = false
+                }
+            }
             .clip(RoundedCornerShape(12.dp))
     ) {
         SwipeToDismissBox(
