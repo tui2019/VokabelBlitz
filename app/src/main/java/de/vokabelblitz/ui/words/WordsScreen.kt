@@ -18,6 +18,9 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.ui.unit.Dp
 import androidx.compose.foundation.lazy.items
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.shrinkVertically
 import androidx.compose.material.icons.Icons
 
 import androidx.compose.material.icons.automirrored.outlined.LibraryBooks
@@ -52,10 +55,6 @@ import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.input.pointer.PointerEventPass
-import androidx.compose.ui.input.pointer.pointerInput
-import androidx.compose.foundation.gestures.awaitEachGesture
-import androidx.compose.ui.layout.layout
 import androidx.compose.animation.core.tween
 import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.buildAnnotatedString
@@ -85,6 +84,7 @@ import de.vokabelblitz.ui.WordViewModel
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
 
@@ -258,35 +258,20 @@ private fun WordCard(
     onDelete: () -> Unit,
     modifier: Modifier = Modifier
 ) {
+    val animationDurationMillis = 280
+    var isRemoved by remember { mutableStateOf(false) }
+
     val dismissState = rememberSwipeToDismissBoxState(
         positionalThreshold = { totalDistance -> totalDistance * 0.75f }
     )
 
-    // Track whether the user's finger is currently touching the card
-    var isTouching by remember { mutableStateOf(false) }
-    // Track whether we are in the vertical collapse phase
-    var isShrinking by remember { mutableStateOf(false) }
-
-    // Start vertical shrink after the user releases their finger AND the swipe settled at a dismissed state
-    LaunchedEffect(dismissState.currentValue, isTouching) {
-        if (!isTouching &&
-            (dismissState.currentValue == SwipeToDismissBoxValue.EndToStart ||
-             dismissState.currentValue == SwipeToDismissBoxValue.StartToEnd)) {
-            isShrinking = true
+    LaunchedEffect(dismissState.currentValue) {
+        if (dismissState.currentValue != SwipeToDismissBoxValue.Settled) {
+            isRemoved = true
+            delay(animationDurationMillis.toLong())
+            onDelete()
         }
     }
-
-    // Animate the height of the item from 100% to 0% during the shrink phase
-    val shrinkHeightFactor by animateFloatAsState(
-        targetValue = if (isShrinking) 0f else 1f,
-        animationSpec = tween(durationMillis = 280),
-        finishedListener = {
-            if (isShrinking) {
-                onDelete()
-            }
-        },
-        label = "shrink_height"
-    )
 
     val direction = dismissState.dismissDirection
     val isThresholdReached = dismissState.targetValue != SwipeToDismissBoxValue.Settled
@@ -314,136 +299,123 @@ private fun WordCard(
         label = "trash_scale"
     )
 
-    // Observe touch events without consuming them to track finger up/down
-    Box(
+    AnimatedVisibility(
+        visible = !isRemoved,
+        exit = shrinkVertically(
+            animationSpec = tween(durationMillis = animationDurationMillis),
+            shrinkTowards = Alignment.Top
+        ) + fadeOut(animationSpec = tween(durationMillis = animationDurationMillis)),
         modifier = modifier
             .clip(RoundedCornerShape(12.dp))
-            .layout { measurable, constraints ->
-                val placeable = measurable.measure(constraints)
-                val currentHeight = (placeable.height * shrinkHeightFactor).toInt()
-                layout(placeable.width, currentHeight) {
-                    placeable.placeRelative(0, 0)
-                }
-            }
-            .pointerInput(Unit) {
-                awaitEachGesture {
-                    awaitPointerEvent(pass = PointerEventPass.Initial)
-                    isTouching = true
-                    do {
-                        val event = awaitPointerEvent(pass = PointerEventPass.Initial)
-                    } while (event.changes.any { it.pressed })
-                    isTouching = false
-                }
-            }
     ) {
-    SwipeToDismissBox(
-        state = dismissState,
-        backgroundContent = {
-            val showBackground = direction != SwipeToDismissBoxValue.Settled || isShrinking
-            if (showBackground) {
-                val isDismissed = isShrinking
+        SwipeToDismissBox(
+            state = dismissState,
+            backgroundContent = {
+                val showBackground = direction != SwipeToDismissBoxValue.Settled || isRemoved
+                if (showBackground) {
+                    val isDismissed = isRemoved
 
-                val alignment = when {
-                    isShrinking -> Alignment.Center
-                    direction == SwipeToDismissBoxValue.StartToEnd -> Alignment.CenterStart
-                    direction == SwipeToDismissBoxValue.EndToStart -> Alignment.CenterEnd
-                    else -> Alignment.Center
-                }
-
-                Box(
-                    modifier = Modifier.fillMaxSize(),
-                    contentAlignment = alignment
-                ) {
-                    val modifierForRed = if (isDismissed) {
-                        Modifier
-                            .fillMaxHeight()
-                            .fillMaxWidth()
-                            .background(
-                                color = Color(0xFFFF7878), // Coral-red hex
-                                shape = RoundedCornerShape(12.dp) // matches the card corner radius
-                            )
-                    } else {
-                        Modifier
-                            .fillMaxHeight()
-                            .width(capsuleWidth)
-                            .background(
-                                color = Color(0xFFFF7878),
-                                shape = RoundedCornerShape(24.dp) // fully rounded pill
-                            )
+                    val alignment = when {
+                        isRemoved -> Alignment.Center
+                        direction == SwipeToDismissBoxValue.StartToEnd -> Alignment.CenterStart
+                        direction == SwipeToDismissBoxValue.EndToStart -> Alignment.CenterEnd
+                        else -> Alignment.Center
                     }
 
                     Box(
-                        modifier = modifierForRed,
-                        contentAlignment = Alignment.Center
+                        modifier = Modifier.fillMaxSize(),
+                        contentAlignment = alignment
                     ) {
-                        Icon(
-                            painter = painterResource(id = R.drawable.ic_delete_material_symbols),
-                            contentDescription = "Löschen",
-                            tint = Color(0xFF2C0B0E), // High contrast dark tone for delete icon
-                            modifier = Modifier
-                                .scale(iconScale * shrinkHeightFactor)
-                                .size(28.dp)
-                        )
+                        val modifierForRed = if (isDismissed) {
+                            Modifier
+                                .fillMaxHeight()
+                                .fillMaxWidth()
+                                .background(
+                                    color = Color(0xFFFF7878), // Coral-red hex
+                                    shape = RoundedCornerShape(12.dp) // matches the card corner radius
+                                )
+                        } else {
+                            Modifier
+                                .fillMaxHeight()
+                                .width(capsuleWidth)
+                                .background(
+                                    color = Color(0xFFFF7878),
+                                    shape = RoundedCornerShape(24.dp) // fully rounded pill
+                                )
+                        }
+
+                        Box(
+                            modifier = modifierForRed,
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Icon(
+                                painter = painterResource(id = R.drawable.ic_delete_material_symbols),
+                                contentDescription = "Löschen",
+                                tint = Color(0xFF2C0B0E), // High contrast dark tone for delete icon
+                                modifier = Modifier
+                                    .scale(iconScale)
+                                    .size(28.dp)
+                            )
+                        }
                     }
                 }
-            }
-        },
-        enableDismissFromStartToEnd = true,
-        enableDismissFromEndToStart = true,
-        modifier = Modifier.fillMaxWidth()
-    ) {
-        Card(
-            colors = CardDefaults.cardColors(
-                containerColor = MaterialTheme.colorScheme.surfaceContainerLow
-            ),
+            },
+            enableDismissFromStartToEnd = true,
+            enableDismissFromEndToStart = true,
             modifier = Modifier.fillMaxWidth()
         ) {
-            Row(
-                modifier = Modifier
-                    .padding(16.dp)
-                    .fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.Top
+            Card(
+                colors = CardDefaults.cardColors(
+                    containerColor = MaterialTheme.colorScheme.surfaceContainerLow
+                ),
+                modifier = Modifier.fillMaxWidth()
             ) {
-                Column(modifier = Modifier.weight(1f)) {
-                    Row(verticalAlignment = Alignment.CenterVertically) {
+                Row(
+                    modifier = Modifier
+                        .padding(16.dp)
+                        .fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.Top
+                ) {
+                    Column(modifier = Modifier.weight(1f)) {
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Text(
+                                text = word.germanWord,
+                                style = MaterialTheme.typography.titleMedium,
+                                fontWeight = FontWeight.Bold,
+                                color = MaterialTheme.colorScheme.primary
+                            )
+                            Spacer(modifier = Modifier.width(8.dp))
+                            Text(
+                                text = "→",
+                                style = MaterialTheme.typography.titleMedium,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                            Spacer(modifier = Modifier.width(8.dp))
+                            Text(
+                                text = word.englishTranslation,
+                                style = MaterialTheme.typography.titleMedium,
+                                fontWeight = FontWeight.Medium
+                            )
+                        }
+                        Spacer(modifier = Modifier.height(4.dp))
                         Text(
-                            text = word.germanWord,
-                            style = MaterialTheme.typography.titleMedium,
-                            fontWeight = FontWeight.Bold,
-                            color = MaterialTheme.colorScheme.primary
-                        )
-                        Spacer(modifier = Modifier.width(8.dp))
-                        Text(
-                            text = "→",
-                            style = MaterialTheme.typography.titleMedium,
+                            text = "\"${word.usageExample}\"",
+                            style = MaterialTheme.typography.bodySmall,
+                            fontStyle = FontStyle.Italic,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
-                        Spacer(modifier = Modifier.width(8.dp))
+                        Spacer(modifier = Modifier.height(4.dp))
                         Text(
-                            text = word.englishTranslation,
-                            style = MaterialTheme.typography.titleMedium,
-                            fontWeight = FontWeight.Medium
+                            text = formatDate(word.addedAt),
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.6f)
                         )
                     }
-                    Spacer(modifier = Modifier.height(4.dp))
-                    Text(
-                        text = "\"${word.usageExample}\"",
-                        style = MaterialTheme.typography.bodySmall,
-                        fontStyle = FontStyle.Italic,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
-                    Spacer(modifier = Modifier.height(4.dp))
-                    Text(
-                        text = formatDate(word.addedAt),
-                        style = MaterialTheme.typography.labelSmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.6f)
-                    )
                 }
             }
         }
     }
-    } // Box pointer observer
 }
 
 private fun formatDate(timestamp: Long): String {
